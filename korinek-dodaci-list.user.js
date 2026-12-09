@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dodací list · Tomáš Němec
 // @namespace    https://pokorinek.cz/
-// @version      3.6.0
+// @version      3.7.0
 // @description  Zvýrazňuje množství nad 1 ks a tiskne čitelný dodací list (dopravce, velké názvy, kódy, množství, adresa) s náhledy produktů. Funguje v seznamu objednávek i v detailu objednávky.
 // @author       Tomáš Němec
 // @match        https://pokorinek.cz/admin/*
@@ -787,31 +787,15 @@
     }
 
     // ------------------------------------------------------------------
-    // Vánoční světýlka zavěšená pod lištou se stavy objednávek (Všechny objednávky, Nevyřízená, …)
+    // Vánoční světýlka zavěšená pod horní lištou administrace
     // ------------------------------------------------------------------
     var SVETYLKA = true;          // false = bez světýlek (výchozí stav přepínače)
     var SVETYLKA_BARVY = ['#ff3b3b', '#ffcc00', '#2ecc40', '#3b8bff', '#ff8c1a', '#d65cff'];
 
-    // lišta se stavy: najde se podle záložky „Všechny objednávky“
+    // horní tmavá lišta administrace (logo Shoptet, hledání, uživatel)
     function findStatusBar() {
-        // přesně: seznam záložek stavů v přehledu objednávek
-        var lists = document.querySelectorAll('ul.dropdown-ready');
-        for (var k = 0; k < lists.length; k++) {
-            if (lists[k].querySelector('a[href*="/admin/prehled-objednavek/0/"]') &&
-                lists[k].getBoundingClientRect().width > 200) return lists[k];
-        }
-        // záloha: podle záložky „Všechny objednávky“
-        var els = document.querySelectorAll('a, span, button, li');
-        for (var i = 0; i < els.length; i++) {
-            var el = els[i];
-            if (el.children.length > 2) continue;
-            if (!/^všechny objednávky$/i.test(txt(el))) continue;
-            for (var p = el.parentElement, d = 0; p && p !== document.body && d < 6; p = p.parentElement, d++) {
-                var r = p.getBoundingClientRect();
-                if (r.width > 400 && r.height < 120 && /nevyřízen/i.test(p.textContent)) return p;
-            }
-        }
-        return null;
+        var h = document.querySelector('header.pageGrid__header') || document.querySelector('header.header');
+        return (h && h.getBoundingClientRect().width > 200) ? h : null;
     }
 
     function ensureLightsStyle() {
@@ -820,7 +804,7 @@
         st.id = 'kdl-lights-style';
         st.textContent =
             '@keyframes kdl-twinkle { 0%,100% { opacity: 1; } 50% { opacity: .35; } }' +
-            '#kdl-lights { position: absolute; pointer-events: none; z-index: 50; }' +
+            '#kdl-lights { position: fixed; pointer-events: none; z-index: 50; }' +
             '#kdl-lights .bulb { position: absolute; width: 8px; height: 12px; border-radius: 50% 50% 45% 45%;' +
             ' animation: kdl-twinkle 1.6s ease-in-out infinite; }' +
             '#kdl-lights .cap { position: absolute; width: 6px; height: 4px; background: #3a3f45; border-radius: 1px; }' +
@@ -834,10 +818,13 @@
         var bar = findStatusBar();
         if (!bar) { if (old) old.remove(); return; }
         var r = bar.getBoundingClientRect();
-        var left = Math.round(r.left + window.scrollX), top = Math.round(r.bottom + window.scrollY);
+        var left = Math.round(r.left), top = Math.round(r.bottom);
         var w = Math.round(r.width);
-        var key = left + ',' + top + ',' + w;
-        if (old && old.dataset.key === key) return;    // nic se nezměnilo
+        var key = String(w);
+        if (old && old.dataset.key === key) {          // jen posunout (lišta se může při rolování posouvat)
+            old.style.left = left + 'px'; old.style.top = (top - 4) + 'px';
+            return;
+        }
         if (old) old.remove();
         ensureLightsStyle();
 
@@ -883,6 +870,11 @@
         document.body.appendChild(box);
     }
     window.addEventListener('resize', function () { updateLights(); });
+    var lightsRaf = 0;
+    window.addEventListener('scroll', function () {
+        if (lightsRaf) return;
+        lightsRaf = requestAnimationFrame(function () { lightsRaf = 0; updateLights(); });
+    }, { passive: true });
 
     // ------------------------------------------------------------------
     // Sníh: po načtení detailu objednávky padají vločky (6 s), pak plynule zmizí
