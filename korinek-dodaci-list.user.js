@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dodací list · Tomáš Němec
 // @namespace    https://pokorinek.cz/
-// @version      3.7.0
+// @version      3.8.0
 // @description  Zvýrazňuje množství nad 1 ks a tiskne čitelný dodací list (dopravce, velké názvy, kódy, množství, adresa) s náhledy produktů. Funguje v seznamu objednávek i v detailu objednávky.
 // @author       Tomáš Němec
 // @match        https://pokorinek.cz/admin/*
@@ -787,10 +787,10 @@
     }
 
     // ------------------------------------------------------------------
-    // Vánoční světýlka zavěšená pod horní lištou administrace
+    // Vánoční girlanda se světýlky a koulemi zavěšená pod horní lištou administrace
     // ------------------------------------------------------------------
     var SVETYLKA = true;          // false = bez světýlek (výchozí stav přepínače)
-    var SVETYLKA_BARVY = ['#ff3b3b', '#ffcc00', '#2ecc40', '#3b8bff', '#ff8c1a', '#d65cff'];
+    var SVETYLKA_BARVY = ['#ff4545', '#ffc928', '#35d05a', '#3f8cff', '#ff8a1f', '#d66bff'];
 
     // horní tmavá lišta administrace (logo Shoptet, hledání, uživatel)
     function findStatusBar() {
@@ -803,13 +803,19 @@
         var st = document.createElement('style');
         st.id = 'kdl-lights-style';
         st.textContent =
-            '@keyframes kdl-twinkle { 0%,100% { opacity: 1; } 50% { opacity: .35; } }' +
+            '@keyframes kdl-twinkle { 0%,100% { opacity: 1; } 50% { opacity: .3; } }' +
             '#kdl-lights { position: fixed; pointer-events: none; z-index: 50; }' +
-            '#kdl-lights .bulb { position: absolute; width: 8px; height: 12px; border-radius: 50% 50% 45% 45%;' +
-            ' animation: kdl-twinkle 1.6s ease-in-out infinite; }' +
-            '#kdl-lights .cap { position: absolute; width: 6px; height: 4px; background: #3a3f45; border-radius: 1px; }' +
-            '@media (prefers-reduced-motion: reduce) { #kdl-lights .bulb { animation: none; } }';
+            '#kdl-lights .tw { animation: kdl-twinkle 1.8s ease-in-out infinite; }' +
+            '@media (prefers-reduced-motion: reduce) { #kdl-lights .tw { animation: none; } }';
         document.head.appendChild(st);
+    }
+
+    // pevné „náhodné“ číslo, aby se při překreslení drát neměnil
+    function lightsRnd(seed) {
+        return function () {
+            seed = (seed * 16807) % 2147483647;
+            return (seed - 1) / 2147483646;
+        };
     }
 
     function updateLights() {
@@ -828,45 +834,62 @@
         if (old) old.remove();
         ensureLightsStyle();
 
-        var H = 22;                       // drát je zavěšený na spodním okraji lišty, žárovky visí pod ní
+        var H = 46;
         var box = document.createElement('div');
         box.id = 'kdl-lights';
         box.dataset.key = key;
         box.style.left = left + 'px';
-        box.style.top = (top - 4) + 'px';   // úchyty drátu přesně na spodní hraně lišty
+        box.style.top = (top - 4) + 'px';   // girlanda zavěšená na spodní hraně lišty
         box.style.width = w + 'px';
-        box.style.height = (H + 10) + 'px';
+        box.style.height = H + 'px';
 
-        // drát: prověšené obloučky mezi úchyty
-        // drát začíná a končí až za zaobleným rohem lišty, aby krajní žárovky nevisely do prázdna
-        var rad = parseFloat(getComputedStyle(bar).borderBottomLeftRadius) || 0;
-        var inset = Math.min(Math.max(rad, 8), w / 4), wi = w - 2 * inset;
-        var span = 46, n = Math.max(2, Math.round(wi / span)), step = wi / n;
-        var d = 'M' + inset.toFixed(1) + ' 4';
-        for (var i = 0; i < n; i++) {
-            var x0 = inset + i * step, x1 = inset + (i + 1) * step;
-            d += ' Q' + (x0 + step / 2).toFixed(1) + ' 16 ' + x1.toFixed(1) + ' 4';
+        // bod na oblouku girlandy (kvadratická křivka y0 → prověšení → y0)
+        var y0 = 3, rnd = lightsRnd(99);
+        function bod(a, t) {
+            var cx = (a.x0 + a.x1) / 2, cy = y0 + 2 * a.d;
+            return { x: (1 - t) * (1 - t) * a.x0 + 2 * (1 - t) * t * cx + t * t * a.x1,
+                     y: (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * cy + t * t * y0 };
         }
-        box.innerHTML = '<svg width="' + w + '" height="' + (H + 10) + '" style="position:absolute;left:0;top:0;overflow:visible">' +
-            '<path d="' + d + '" fill="none" stroke="#3a3f45" stroke-width="1.5"/></svg>';
+        var n = Math.max(2, Math.round(w / 160)), step = w / n, arcs = [], i;
+        for (i = 0; i < n; i++) arcs.push({ x0: i * step, x1: (i + 1) * step, d: 13 + (rnd() - .5) * 4 });
 
-        // žárovky v nejnižším bodě každého obloučku
-        for (var j = 0; j < n; j++) {
-            var cx = inset + j * step + step / 2;
-            var color = SVETYLKA_BARVY[j % SVETYLKA_BARVY.length];
-            var cap = document.createElement('div');
-            cap.className = 'cap';
-            cap.style.left = (cx - 3) + 'px'; cap.style.top = '9px';
-            var b = document.createElement('div');
-            b.className = 'bulb';
-            b.style.left = (cx - 4) + 'px'; b.style.top = '12px';
-            b.style.background = color;
-            b.style.boxShadow = '0 0 6px 2px ' + color + '99, 0 0 14px 3px ' + color + '55';
-            b.style.animationDelay = (-(j * 0.37) % 1.6).toFixed(2) + 's';
-            b.style.animationDuration = (1.3 + (j % 4) * 0.25) + 's';
-            box.appendChild(cap);
-            box.appendChild(b);
-        }
+        var defs = '<radialGradient id="kdl-svetlo"><stop offset="0" stop-color="#fff4d2"/><stop offset=".25" stop-color="#ffd27a"/>' +
+            '<stop offset="1" stop-color="#ffb02e" stop-opacity="0"/></radialGradient>';
+        SVETYLKA_BARVY.forEach(function (c, k) {
+            defs += '<radialGradient id="kdl-koule' + k + '" cx="35%" cy="32%" r="70%"><stop offset="0" stop-color="#fff" stop-opacity=".9"/>' +
+                '<stop offset=".22" stop-color="' + c + '"/><stop offset="1" stop-color="' + c + '"/></radialGradient>';
+        });
+
+        // chvojí: krátké jehličky v několika odstínech zelené
+        var zelene = ['#1f5a2a', '#2c7a37', '#17451f', '#3b8f45'], jehli = '', svetla = '', koule = '';
+        arcs.forEach(function (a) {
+            for (var t = 0; t <= 1.0001; t += .012) {
+                var q = bod(a, t);
+                for (var k = 0; k < 3; k++) {
+                    var ang = rnd() * Math.PI * 2, len = 4 + rnd() * 5;
+                    var ox = q.x + (rnd() - .5) * 4, oy = q.y + (rnd() - .5) * 4;
+                    jehli += '<line x1="' + ox.toFixed(1) + '" y1="' + oy.toFixed(1) + '" x2="' + (ox + Math.cos(ang) * len).toFixed(1) +
+                        '" y2="' + (oy + Math.sin(ang) * len * .7).toFixed(1) + '" stroke="' + zelene[(rnd() * 4) | 0] + '"/>';
+                }
+            }
+            // drobná teplá světýlka v chvojí
+            [.12, .3, .5, .7, .88].forEach(function (t) {
+                var q = bod(a, t + (rnd() - .5) * .05), y = q.y + (rnd() - .5) * 4;
+                svetla += '<g class="tw" style="animation-delay:-' + (rnd() * 3).toFixed(2) + 's;animation-duration:' + (1.8 + rnd() * 1.6).toFixed(2) + 's">' +
+                    '<circle cx="' + q.x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="6" fill="url(#kdl-svetlo)"/>' +
+                    '<circle cx="' + q.x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="1.3" fill="#fff4d2"/></g>';
+            });
+        });
+        // lesklé koule zavěšené uprostřed oblouků
+        arcs.forEach(function (a, j) {
+            var q = bod(a, .5), k = j % SVETYLKA_BARVY.length, len = 7 + (j % 2) * 5, x = q.x.toFixed(1);
+            koule += '<line x1="' + x + '" y1="' + (q.y + 3).toFixed(1) + '" x2="' + x + '" y2="' + (q.y + 3 + len).toFixed(1) + '" stroke="#c9a54a" stroke-width=".8"/>' +
+                '<rect x="' + (q.x - 2.2).toFixed(1) + '" y="' + (q.y + 2 + len).toFixed(1) + '" width="4.4" height="3" rx=".8" fill="#d8b85a"/>' +
+                '<circle cx="' + x + '" cy="' + (q.y + 11 + len).toFixed(1) + '" r="7" fill="url(#kdl-koule' + k + ')"/>';
+        });
+
+        box.innerHTML = '<svg width="' + w + '" height="' + H + '" style="position:absolute;left:0;top:0;overflow:visible">' +
+            '<defs>' + defs + '</defs><g stroke-width="1.3" stroke-linecap="round">' + jehli + '</g>' + svetla + koule + '</svg>';
         document.body.appendChild(box);
     }
     window.addEventListener('resize', function () { updateLights(); });
