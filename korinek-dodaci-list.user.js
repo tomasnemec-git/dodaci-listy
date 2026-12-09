@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dodací list · Tomáš Němec
 // @namespace    https://pokorinek.cz/
-// @version      3.4.2
+// @version      3.5.0
 // @description  Zvýrazňuje množství nad 1 ks a tiskne čitelný dodací list (dopravce, velké názvy, kódy, množství, adresa) s náhledy produktů. Funguje v seznamu objednávek i v detailu objednávky.
 // @author       Tomáš Němec
 // @match        https://pokorinek.cz/admin/*
@@ -72,7 +72,7 @@
     // Nastavení přepínaná v okénku u ikonky (ukládá se v tomto prohlížeči)
     var LS_SETTINGS = 'korinekDL.nastaveni';
     function getSet(k) {
-        var d = { zapnuto: true, konfety: EFEKT_KONFETY, zvyrazneni: ZVYRAZNIT_MNOZSTVI, zvuk: ZVUK, snih: SNIH };
+        var d = { zapnuto: true, konfety: EFEKT_KONFETY, zvyrazneni: ZVYRAZNIT_MNOZSTVI, zvuk: ZVUK, snih: SNIH, svetylka: SVETYLKA };
         try {
             var st = JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}');
             return k in st ? !!st[k] : d[k];
@@ -787,6 +787,101 @@
     }
 
     // ------------------------------------------------------------------
+    // Vánoční světýlka nad lištou se stavy objednávek (Všechny objednávky, Nevyřízená, …)
+    // ------------------------------------------------------------------
+    var SVETYLKA = true;          // false = bez světýlek (výchozí stav přepínače)
+    var SVETYLKA_BARVY = ['#ff3b3b', '#ffcc00', '#2ecc40', '#3b8bff', '#ff8c1a', '#d65cff'];
+
+    // lišta se stavy: najde se podle záložky „Všechny objednávky“
+    function findStatusBar() {
+        // přesně: seznam záložek stavů v přehledu objednávek
+        var lists = document.querySelectorAll('ul.dropdown-ready');
+        for (var k = 0; k < lists.length; k++) {
+            if (lists[k].querySelector('a[href*="/admin/prehled-objednavek/0/"]') &&
+                lists[k].getBoundingClientRect().width > 200) return lists[k];
+        }
+        // záloha: podle záložky „Všechny objednávky“
+        var els = document.querySelectorAll('a, span, button, li');
+        for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (el.children.length > 2) continue;
+            if (!/^všechny objednávky$/i.test(txt(el))) continue;
+            for (var p = el.parentElement, d = 0; p && p !== document.body && d < 6; p = p.parentElement, d++) {
+                var r = p.getBoundingClientRect();
+                if (r.width > 400 && r.height < 120 && /nevyřízen/i.test(p.textContent)) return p;
+            }
+        }
+        return null;
+    }
+
+    function ensureLightsStyle() {
+        if (document.getElementById('kdl-lights-style')) return;
+        var st = document.createElement('style');
+        st.id = 'kdl-lights-style';
+        st.textContent =
+            '@keyframes kdl-twinkle { 0%,100% { opacity: 1; } 50% { opacity: .35; } }' +
+            '#kdl-lights { position: absolute; pointer-events: none; z-index: 50; }' +
+            '#kdl-lights .bulb { position: absolute; width: 8px; height: 12px; border-radius: 50% 50% 45% 45%;' +
+            ' animation: kdl-twinkle 1.6s ease-in-out infinite; }' +
+            '#kdl-lights .cap { position: absolute; width: 6px; height: 4px; background: #3a3f45; border-radius: 1px; }' +
+            '@media (prefers-reduced-motion: reduce) { #kdl-lights .bulb { animation: none; } }';
+        document.head.appendChild(st);
+    }
+
+    function updateLights() {
+        var old = document.getElementById('kdl-lights');
+        if (!getSet('zapnuto') || !getSet('svetylka')) { if (old) old.remove(); return; }
+        var bar = findStatusBar();
+        if (!bar) { if (old) old.remove(); return; }
+        var r = bar.getBoundingClientRect();
+        var left = Math.round(r.left + window.scrollX), top = Math.round(r.top + window.scrollY);
+        var w = Math.round(r.width);
+        var key = left + ',' + top + ',' + w;
+        if (old && old.dataset.key === key) return;    // nic se nezměnilo
+        if (old) old.remove();
+        ensureLightsStyle();
+
+        var H = 22;                       // drát visí nad lištou, žárovky sahají k jejímu hornímu okraji
+        var box = document.createElement('div');
+        box.id = 'kdl-lights';
+        box.dataset.key = key;
+        box.style.left = left + 'px';
+        box.style.top = (top - H + 4) + 'px';
+        box.style.width = w + 'px';
+        box.style.height = (H + 10) + 'px';
+
+        // drát: prověšené obloučky mezi úchyty
+        var span = 46, n = Math.max(2, Math.round(w / span)), step = w / n;
+        var d = 'M0 4';
+        for (var i = 0; i < n; i++) {
+            var x0 = i * step, x1 = (i + 1) * step;
+            d += ' Q' + (x0 + step / 2).toFixed(1) + ' 16 ' + x1.toFixed(1) + ' 4';
+        }
+        box.innerHTML = '<svg width="' + w + '" height="' + (H + 10) + '" style="position:absolute;left:0;top:0;overflow:visible">' +
+            '<path d="' + d + '" fill="none" stroke="#3a3f45" stroke-width="1.5"/></svg>';
+
+        // žárovky v nejnižším bodě každého obloučku
+        for (var j = 0; j < n; j++) {
+            var cx = j * step + step / 2;
+            var color = SVETYLKA_BARVY[j % SVETYLKA_BARVY.length];
+            var cap = document.createElement('div');
+            cap.className = 'cap';
+            cap.style.left = (cx - 3) + 'px'; cap.style.top = '9px';
+            var b = document.createElement('div');
+            b.className = 'bulb';
+            b.style.left = (cx - 4) + 'px'; b.style.top = '12px';
+            b.style.background = color;
+            b.style.boxShadow = '0 0 6px 2px ' + color + '99, 0 0 14px 3px ' + color + '55';
+            b.style.animationDelay = (-(j * 0.37) % 1.6).toFixed(2) + 's';
+            b.style.animationDuration = (1.3 + (j % 4) * 0.25) + 's';
+            box.appendChild(cap);
+            box.appendChild(b);
+        }
+        document.body.appendChild(box);
+    }
+    window.addEventListener('resize', function () { updateLights(); });
+
+    // ------------------------------------------------------------------
     // Sníh: po načtení detailu objednávky padají vločky (6 s), pak plynule zmizí
     // ------------------------------------------------------------------
     var SNIH = true;              // false = bez sněhu (výchozí stav přepínače)
@@ -1417,7 +1512,7 @@
     }
 
     function toggleHtml(key, on) {
-        var names = { zapnuto: 'Zapnout nebo vypnout skript', zvyrazneni: 'Zvýraznění 2+ ks', konfety: 'Konfety', zvuk: 'Zvuk', snih: 'Sníh' };
+        var names = { zapnuto: 'Zapnout nebo vypnout skript', zvyrazneni: 'Zvýraznění 2+ ks', konfety: 'Konfety', zvuk: 'Zvuk', snih: 'Sníh', svetylka: 'Vánoční světýlka' };
         return '<button type="button" data-kdl-toggle="' + key + '" aria-pressed="' + on + '" ' +
             'aria-label="' + esc(names[key] || key) + '" title="' + (on ? 'Vypnout' : 'Zapnout') + '" ' +
             'style="position:relative;width:34px;height:20px;border:0;border-radius:10px;cursor:pointer;padding:0;flex:0 0 auto;' +
@@ -1481,6 +1576,7 @@
                 feat('konfety', 'Konfety') +
                 feat('zvuk', 'Zvuk') +
                 feat('snih', 'Sníh v detailu objednávky') +
+                feat('svetylka', 'Vánoční světýlka') +
             '</div>' +
             '<div style="margin-top:6px;padding-top:8px;border-top:1px solid #333a44;color:#9aa4b2;">' +
                 'Tip: v dialogu tisku nechte Měřítko a Okraje na „Výchozí“.' +
@@ -1495,6 +1591,7 @@
         if (on) addButton();
         unhighlightQuantities();
         highlightQuantities();
+        updateLights();
         var badgeImg = document.querySelector('#kdl-badge img');
         if (badgeImg) badgeImg.style.filter = on ? '' : 'grayscale(1) opacity(.55)';
     }
@@ -1560,11 +1657,12 @@
     highlightQuantities();
     addBadge();
     snow();
+    updateLights();
     var pending = false;
     new MutationObserver(function () {
         if (pending) return;
         pending = true;
-        setTimeout(function () { pending = false; addButton(); positionBox(); highlightQuantities(); addBadge(); }, 300);
+        setTimeout(function () { pending = false; addButton(); positionBox(); highlightQuantities(); addBadge(); updateLights(); }, 300);
     }).observe(document.body, { childList: true, subtree: true });
 
     // pro ladění v konzoli
