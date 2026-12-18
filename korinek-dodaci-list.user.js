@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dodací list · Tomáš Němec
 // @namespace    https://pokorinek.cz/
-// @version      3.9.3
+// @version      3.9.4
 // @description  Zvýrazňuje množství nad 1 ks a tiskne čitelný dodací list (dopravce, velké názvy, kódy, množství, adresa) s náhledy produktů. Funguje v seznamu objednávek i v detailu objednávky.
 // @author       Tomáš Němec
 // @match        https://pokorinek.cz/admin/*
@@ -34,7 +34,7 @@
         'www.pokorinek.cz'
     ];
     var VELIKOST_NAHLEDU_MM = 20;   // velikost obrázku produktu na listu
-    var SOUBEZNE_POZADAVKY = 6;     // kolik objednávek načítat najednou
+    var SOUBEZNE_POZADAVKY = 8;     // kolik objednávek načítat najednou
 
     // Dopravci: na listu se tiskne jen název dopravce (name).
     // Když způsob dopravy zmiňuje víc dopravců (např. „GLS/ALZA/DPD BOX - výdejní místa“),
@@ -139,9 +139,9 @@
         return h.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
     }
     // needDate = false: datum už známe ze seznamu, stránku jen rychle projdeme textově (bez DOMParseru)
-    function loadOrderPage(id, needDate) {
-        var empty = { created: '', makers: [] };
-        return fetch(ORDER_PAGE_URL + encodeURIComponent(id), { credentials: 'same-origin' })
+    function loadOrderPage(id, needDate, signal) {
+        var empty = { created: '', makers: [], ok: false };
+        return fetch(ORDER_PAGE_URL + encodeURIComponent(id), { credentials: 'same-origin', signal: signal })
             .then(function (r) { return r.ok ? r.text() : ''; })
             .then(function (html) {
                 if (!html) return empty;
@@ -159,7 +159,7 @@
                     var main = doc.querySelector('main, #content, .content, .main') || doc.body;
                     created = findCreatedDate(main ? main.textContent : '', true);
                 }
-                return { created: created, makers: makers };
+                return { created: created, makers: makers, ok: true };
             })
             .catch(function () { return empty; });
     }
@@ -179,6 +179,23 @@
             if (hit < 0 && makers.length === o.items.length && used.indexOf(i) < 0) hit = i;
             if (hit >= 0) { used.push(hit); it.maker = makers[hit].maker; }
         });
+    }
+
+    // Paměť výrobců podle ID produktu – objednávky se známými produkty se pak načítají bez stránky detailu
+    var VYROBCI_KEY = 'korinekDL.vyrobci';
+    var VYROBCI_PLATNOST = 30 * 24 * 3600 * 1000;      // 30 dní
+    var vyrobciCache = null;
+    function makersCache() {
+        if (vyrobciCache) return vyrobciCache;
+        try { vyrobciCache = JSON.parse(localStorage.getItem(VYROBCI_KEY) || '{}') || {}; } catch (e) { vyrobciCache = {}; }
+        return vyrobciCache;
+    }
+    function saveMakersCache() {
+        try { localStorage.setItem(VYROBCI_KEY, JSON.stringify(vyrobciCache || {})); } catch (e) { /* plné úložiště */ }
+    }
+    function cachedMaker(pid) {
+        var e = pid && makersCache()[pid];
+        return (e && Date.now() - e[1] < VYROBCI_PLATNOST) ? e : null;
     }
 
     // Sloupec množství může obsahovat víc čísel (červené = není skladem,
@@ -241,6 +258,7 @@
             order.items.push({
                 img: img ? img.getAttribute('src') : '',
                 code: code,
+                pid: (/[?&]id=(\d+)/.exec(link ? link.getAttribute('href') || '' : '') || [])[1] || '',
                 name: txt(clone),
                 variant: variant.replace(/^Varianta:\s*/i, ''),
                 qty: qty.text,
@@ -264,20 +282,37 @@
     }
 
     function loadOrder(job) {
-        // náhled objednávky a stránka detailu (kvůli výrobcům) se stahují současně
-        var frag = fetch(DETAIL_URL + encodeURIComponent(job.id), {
+        // náhled objednávky a stránka detailu (kvůli výrobcům) se stahují současně;
+        // když jsou všichni výrobci v paměti, stahování detailu se zruší
+        var ctrl = window.AbortController ? new AbortController() : null;
+        var page = loadOrderPage(job.id, !job.created, ctrl ? ctrl.signal : undefined);
+        return fetch(DETAIL_URL + encodeURIComponent(job.id), {
             credentials: 'same-origin',
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.text();
-        });
-        var page = loadOrderPage(job.id, !job.created);
-        return Promise.all([frag, page]).then(function (res) {
-            var o = parseOrder(res[0], job.id);
-            o.created = job.created || res[1].created;
-            applyMakers(o, res[1].makers);
-            return o;
+        }).then(function (html) {
+            var o = parseOrder(html, job.id);
+            var known = o.items.every(function (it) { return cachedMaker(it.pid); });
+            if (known && job.created && ctrl) {
+                ctrl.abort();
+                o.created = job.created;
+                o.items.forEach(function (it) { it.maker = cachedMaker(it.pid)[0]; });
+                return o;
+            }
+            return page.then(function (pg) {
+                o.created = job.created || pg.created;
+                applyMakers(o, pg.makers);
+                if (pg.ok) {
+                    var c = makersCache(), now = Date.now();
+                    o.items.forEach(function (it) { if (it.pid) c[it.pid] = [it.maker || '', now]; });
+                    saveMakersCache();
+                } else {
+                    o.items.forEach(function (it) { var e = cachedMaker(it.pid); if (e && !it.maker) it.maker = e[0]; });
+                }
+                return o;
+            });
         });
     }
 
