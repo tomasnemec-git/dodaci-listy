@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dodací list · Tomáš Němec
 // @namespace    https://pokorinek.cz/
-// @version      3.8.0
+// @version      3.9.0
 // @description  Zvýrazňuje množství nad 1 ks a tiskne čitelný dodací list (dopravce, velké názvy, kódy, množství, adresa) s náhledy produktů. Funguje v seznamu objednávek i v detailu objednávky.
 // @author       Tomáš Němec
 // @match        https://pokorinek.cz/admin/*
@@ -133,17 +133,51 @@
         var any = DATE_RE.exec(text);
         return any ? formatDate(any[0]) : '';
     }
-    function loadCreatedDate(id) {
+    // Detail objednávky: datum vytvoření a výrobci položek
+    // (výrobce je v šedém textu pod názvem produktu: „Varianta: …<br>Výrobce: Canis<br>“)
+    function loadOrderPage(id) {
+        var empty = { created: '', makers: [] };
         return fetch(ORDER_PAGE_URL + encodeURIComponent(id), { credentials: 'same-origin' })
             .then(function (r) { return r.ok ? r.text() : ''; })
             .then(function (html) {
-                if (!html) return '';
+                if (!html) return empty;
                 var doc = new DOMParser().parseFromString(html, 'text/html');
                 doc.querySelectorAll('script,style').forEach(function (e) { e.remove(); });
                 var main = doc.querySelector('main, #content, .content, .main') || doc.body;
-                return findCreatedDate(main ? main.textContent : '', true);
+                var makers = [];
+                doc.querySelectorAll('tr').forEach(function (tr) {
+                    var maker = '';
+                    tr.querySelectorAll('.grey').forEach(function (g) {
+                        if (maker) return;
+                        g.innerHTML.split(/<br\s*\/?>/i).some(function (line) {
+                            var t = line.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+                            var m = /^Výrobce:\s*(.+)$/i.exec(t);
+                            if (m) { maker = m[1].replace(/&amp;/g, '&'); return true; }
+                            return false;
+                        });
+                    });
+                    if (maker) makers.push({ text: tr.textContent.replace(/\s+/g, ''), maker: maker });
+                });
+                return { created: findCreatedDate(main ? main.textContent : '', true), makers: makers };
             })
-            .catch(function () { return ''; });
+            .catch(function () { return empty; });
+    }
+
+    // Přiřadí výrobce položkám podle kódu produktu (záloha: podle pořadí)
+    function applyMakers(o, makers) {
+        if (!makers || !makers.length) return;
+        var used = [];
+        o.items.forEach(function (it, i) {
+            var code = (it.code || '').replace(/\s+/g, '');
+            var hit = -1;
+            if (code) {
+                for (var k = 0; k < makers.length; k++) {
+                    if (used.indexOf(k) < 0 && makers[k].text.indexOf(code) >= 0) { hit = k; break; }
+                }
+            }
+            if (hit < 0 && makers.length === o.items.length && used.indexOf(i) < 0) hit = i;
+            if (hit >= 0) { used.push(hit); it.maker = makers[hit].maker; }
+        });
     }
 
     // Sloupec množství může obsahovat víc čísel (červené = není skladem,
@@ -237,8 +271,11 @@
             return r.text();
         }).then(function (html) {
             var o = parseOrder(html, job.id);
-            if (job.created) { o.created = job.created; return o; }
-            return loadCreatedDate(job.id).then(function (d) { o.created = d; return o; });
+            return loadOrderPage(job.id).then(function (page) {
+                o.created = job.created || page.created;
+                applyMakers(o, page.makers);
+                return o;
+            });
         });
     }
 
@@ -344,7 +381,10 @@
                 '<td class="prod">' +
                     '<div class="name">' + esc(it.name) + '</div>' +
                     (it.variant ? '<div class="var">' + esc(it.variant) + '</div>' : '') +
-                    (it.code ? '<div class="code">Kód: <b>' + esc(it.code) + '</b></div>' : '') +
+                    (it.code || it.maker ? '<div class="code">' +
+                        (it.code ? 'Kód: <b>' + esc(it.code) + '</b>' : '') +
+                        (it.code && it.maker ? '<span class="sep">·</span>' : '') +
+                        (it.maker ? 'Výrobce: <b>' + esc(it.maker) + '</b>' : '') + '</div>' : '') +
                 '</td>' +
                 '<td class="qty' + (it.qtyNum === 1 ? '' : ' multi') + '"><span>' + esc(it.qty) + '</span></td>' +
                 '<td class="price">' + esc(it.price) + '</td>' +
@@ -433,6 +473,7 @@
         '.name { font-size: 12pt; font-weight: bold; line-height: 1.25; }',
         '.var { font-size: 11pt; margin-top: 0.5mm; }',
         '.code { font-size: 11pt; margin-top: 0.5mm; }',
+        '.code .sep { margin: 0 2.5mm; color: #999; }',
         'td.qty { font-size: 14pt; font-weight: bold; white-space: nowrap; width: 22mm; }',
         'td.qty.multi span { display: inline-block; border: 2.5px solid #000; border-radius: 999px; padding: 0.5mm 2.5mm; margin: -1.2mm 0 0 -2.8mm; }',
         '.warn { border: 2px solid #000; padding: 2mm 3mm; margin-top: 3mm; font-size: 11pt; font-weight: bold; }',
@@ -1685,6 +1726,6 @@
 
     // pro ladění v konzoli
     window.KorinekDL = {
-        parseOrder: parseOrder, buildHtml: buildHtml, paginate: paginate, findCreatedDate: findCreatedDate, storeFromShipping: storeFromShipping, carrierFromShipping: carrierFromShipping
+        parseOrder: parseOrder, loadOrder: loadOrder, buildHtml: buildHtml, paginate: paginate, findCreatedDate: findCreatedDate, storeFromShipping: storeFromShipping, carrierFromShipping: carrierFromShipping
     };
 })();
