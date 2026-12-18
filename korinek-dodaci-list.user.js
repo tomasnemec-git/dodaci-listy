@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dodací list · Tomáš Němec
 // @namespace    https://pokorinek.cz/
-// @version      3.9.2
+// @version      3.9.3
 // @description  Zvýrazňuje množství nad 1 ks a tiskne čitelný dodací list (dopravce, velké názvy, kódy, množství, adresa) s náhledy produktů. Funguje v seznamu objednávek i v detailu objednávky.
 // @author       Tomáš Němec
 // @match        https://pokorinek.cz/admin/*
@@ -34,7 +34,7 @@
         'www.pokorinek.cz'
     ];
     var VELIKOST_NAHLEDU_MM = 20;   // velikost obrázku produktu na listu
-    var SOUBEZNE_POZADAVKY = 4;     // kolik objednávek načítat najednou
+    var SOUBEZNE_POZADAVKY = 6;     // kolik objednávek načítat najednou
 
     // Dopravci: na listu se tiskne jen název dopravce (name).
     // Když způsob dopravy zmiňuje víc dopravců (např. „GLS/ALZA/DPD BOX - výdejní místa“),
@@ -135,30 +135,31 @@
     }
     // Detail objednávky: datum vytvoření a výrobci položek
     // (výrobce je v šedém textu pod názvem produktu: „Varianta: …<br>Výrobce: Canis<br>“)
-    function loadOrderPage(id) {
+    function htmlText(h) {
+        return h.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+    }
+    // needDate = false: datum už známe ze seznamu, stránku jen rychle projdeme textově (bez DOMParseru)
+    function loadOrderPage(id, needDate) {
         var empty = { created: '', makers: [] };
         return fetch(ORDER_PAGE_URL + encodeURIComponent(id), { credentials: 'same-origin' })
             .then(function (r) { return r.ok ? r.text() : ''; })
             .then(function (html) {
                 if (!html) return empty;
-                var doc = new DOMParser().parseFromString(html, 'text/html');
-                doc.querySelectorAll('script,style').forEach(function (e) { e.remove(); });
-                var main = doc.querySelector('main, #content, .content, .main') || doc.body;
                 var makers = [];
-                doc.querySelectorAll('tr').forEach(function (tr) {
-                    var maker = '';
-                    tr.querySelectorAll('.grey').forEach(function (g) {
-                        if (maker) return;
-                        g.innerHTML.split(/<br\s*\/?>/i).some(function (line) {
-                            var t = line.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-                            var m = /^Výrobce:\s*(.+)$/i.exec(t);
-                            if (m) { maker = m[1].replace(/&amp;/g, '&'); return true; }
-                            return false;
-                        });
-                    });
-                    if (maker) makers.push({ text: tr.textContent.replace(/\s+/g, ''), maker: maker });
+                html.split(/<tr[\s>]/i).forEach(function (row) {
+                    if (!/V(?:ý|&yacute;|&#253;)robce:/.test(row)) return;
+                    row = row.split(/<\/tr>/i)[0];
+                    var m = /V(?:ý|&yacute;|&#253;)robce:\s*([^<]+)</.exec(row);
+                    if (m) makers.push({ text: htmlText(row).replace(/\s+/g, ''), maker: htmlText(m[1]) });
                 });
-                return { created: findCreatedDate(main ? main.textContent : '', true), makers: makers };
+                var created = '';
+                if (needDate) {
+                    var doc = new DOMParser().parseFromString(html, 'text/html');
+                    doc.querySelectorAll('script,style').forEach(function (e) { e.remove(); });
+                    var main = doc.querySelector('main, #content, .content, .main') || doc.body;
+                    created = findCreatedDate(main ? main.textContent : '', true);
+                }
+                return { created: created, makers: makers };
             })
             .catch(function () { return empty; });
     }
@@ -263,19 +264,20 @@
     }
 
     function loadOrder(job) {
-        return fetch(DETAIL_URL + encodeURIComponent(job.id), {
+        // náhled objednávky a stránka detailu (kvůli výrobcům) se stahují současně
+        var frag = fetch(DETAIL_URL + encodeURIComponent(job.id), {
             credentials: 'same-origin',
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.text();
-        }).then(function (html) {
-            var o = parseOrder(html, job.id);
-            return loadOrderPage(job.id).then(function (page) {
-                o.created = job.created || page.created;
-                applyMakers(o, page.makers);
-                return o;
-            });
+        });
+        var page = loadOrderPage(job.id, !job.created);
+        return Promise.all([frag, page]).then(function (res) {
+            var o = parseOrder(res[0], job.id);
+            o.created = job.created || res[1].created;
+            applyMakers(o, res[1].makers);
+            return o;
         });
     }
 
