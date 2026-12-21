@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dodací list · Tomáš Němec
 // @namespace    https://pokorinek.cz/
-// @version      3.9.5
+// @version      3.9.6
 // @description  Zvýrazňuje množství nad 1 ks a tiskne čitelný dodací list (dopravce, velké názvy, kódy, množství, adresa) s náhledy produktů. Funguje v seznamu objednávek i v detailu objednávky.
 // @author       Tomáš Němec
 // @match        https://pokorinek.cz/admin/*
@@ -204,6 +204,13 @@
     function cachedMaker(pid) {
         var e = pid && makersCache()[pid];
         return (e && Date.now() - e[1] < VYROBCI_PLATNOST) ? e : null;
+    }
+
+    // Když výrobce chybí, pozná se Canis podle tvaru kódu: 4410-002-000-01, 1610-001-100, 5135-007-000-00
+    var CANIS_KOD_RE = /^\d{4}-\d{3}-\d{3}(-\d{2,3})?$/;
+    function makerOf(it) {
+        if (it.maker) return it.maker;
+        return CANIS_KOD_RE.test((it.code || '').replace(/\s+/g, '')) ? 'Canis' : '';
     }
 
     // Sloupec množství může obsahovat víc čísel (červené = není skladem,
@@ -427,7 +434,7 @@
                     '<div class="name">' + esc(it.name) + '</div>' +
                     (it.variant ? '<div class="var">' + esc(it.variant) + '</div>' : '') +
                     (it.code ? '<div class="code">Kód: <b>' + esc(it.code) + '</b></div>' : '') +
-                    (it.maker ? '<div class="code"><b>' + esc(it.maker) + '</b></div>' : '') +
+                    (makerOf(it) ? '<div class="code"><b>' + esc(makerOf(it)) + '</b></div>' : '') +
                 '</td>' +
                 '<td class="qty' + (it.qtyNum === 1 ? '' : ' multi') + '"><span>' + esc(it.qty) + '</span></td>' +
                 '<td class="price">' + esc(it.price) + '</td>' +
