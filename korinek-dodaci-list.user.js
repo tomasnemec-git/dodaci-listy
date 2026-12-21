@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dodací list · Tomáš Němec
 // @namespace    https://pokorinek.cz/
-// @version      3.9.4
+// @version      3.9.5
 // @description  Zvýrazňuje množství nad 1 ks a tiskne čitelný dodací list (dopravce, velké názvy, kódy, množství, adresa) s náhledy produktů. Funguje v seznamu objednávek i v detailu objednávky.
 // @author       Tomáš Němec
 // @match        https://pokorinek.cz/admin/*
@@ -135,8 +135,16 @@
     }
     // Detail objednávky: datum vytvoření a výrobci položek
     // (výrobce je v šedém textu pod názvem produktu: „Varianta: …<br>Výrobce: Canis<br>“)
+    // převod HTML entit (&#039; &amp; &quot; …) na znaky; textarea nic nespouští
+    var entityBox = null;
+    function decodeEntities(t) {
+        if (!/&[#a-z0-9]+;/i.test(t)) return t;
+        entityBox = entityBox || document.createElement('textarea');
+        entityBox.innerHTML = t;
+        return entityBox.value;
+    }
     function htmlText(h) {
-        return h.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+        return decodeEntities(h.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
     }
     // needDate = false: datum už známe ze seznamu, stránku jen rychle projdeme textově (bez DOMParseru)
     function loadOrderPage(id, needDate, signal) {
@@ -298,7 +306,7 @@
             if (known && job.created && ctrl) {
                 ctrl.abort();
                 o.created = job.created;
-                o.items.forEach(function (it) { it.maker = cachedMaker(it.pid)[0]; });
+                o.items.forEach(function (it) { it.maker = decodeEntities(cachedMaker(it.pid)[0]); });
                 return o;
             }
             return page.then(function (pg) {
@@ -309,7 +317,7 @@
                     o.items.forEach(function (it) { if (it.pid) c[it.pid] = [it.maker || '', now]; });
                     saveMakersCache();
                 } else {
-                    o.items.forEach(function (it) { var e = cachedMaker(it.pid); if (e && !it.maker) it.maker = e[0]; });
+                    o.items.forEach(function (it) { var e = cachedMaker(it.pid); if (e && !it.maker) it.maker = decodeEntities(e[0]); });
                 }
                 return o;
             });
